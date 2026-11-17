@@ -15,19 +15,88 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
   // Selected unit for the modal
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null);
   
-  // Category filter state per week: 'all' | 'pdf' | 'sql' | 'visual'
-  const [categoryFilter, setCategoryFilter] = useState<Record<string, 'all' | 'pdf' | 'sql' | 'visual'>>({});
+  // Category filter state per week: 'all' | 'pdf' | 'sql' | 'visual' | 'web'
+  const [categoryFilter, setCategoryFilter] = useState<Record<string, 'all' | 'pdf' | 'sql' | 'visual' | 'web'>>({});
 
   // Categorizador de archivos para los apartados
-  const categorizeFile = (fileName: string): 'pdf' | 'sql' | 'visual' => {
+  const categorizeFile = (fileOrName: any): 'pdf' | 'sql' | 'visual' | 'web' => {
+    const fileName = typeof fileOrName === 'string' ? fileOrName : fileOrName?.name || '';
+    if (fileOrName?.isLink || fileName.includes('.link.') || fileName.endsWith('.url')) {
+      return 'web';
+    }
     const ext = fileName.split('.').pop()?.toLowerCase() || '';
+    if (['html', 'htm', 'url', 'webloc', 'xhtml'].includes(ext)) {
+      return 'web';
+    }
     if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp', 'ico', 'tiff', 'avif'].includes(ext)) {
       return 'visual';
     }
-    if (['sql', 'js', 'ts', 'py', 'java', 'cs', 'cpp', 'c', 'php', 'html', 'htm', 'json', 'xml', 'css', 'sh', 'bat'].includes(ext)) {
+    if (['sql', 'js', 'ts', 'py', 'java', 'cs', 'cpp', 'c', 'php', 'json', 'xml', 'css', 'sh', 'bat'].includes(ext)) {
       return 'sql';
     }
     return 'pdf';
+  };
+
+  // State for Add Link / Web Index Modal
+  const [linkModalState, setLinkModalState] = useState<{
+    actividadId: string;
+    actividadNombre: string;
+    title: string;
+    url: string;
+  } | null>(null);
+  const [savingLink, setSavingLink] = useState(false);
+
+  const handleOpenAddLinkModal = (actividadId: string, actividadNombre: string) => {
+    if (!isAdmin) return;
+    setLinkModalState({
+      actividadId,
+      actividadNombre,
+      title: '',
+      url: ''
+    });
+  };
+
+  const handleSaveLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!linkModalState) return;
+    const { actividadId, title, url } = linkModalState;
+    if (!url.trim()) {
+      alert("Por favor ingresa la dirección URL.");
+      return;
+    }
+    const cleanUrl = url.trim().startsWith('http://') || url.trim().startsWith('https://') 
+      ? url.trim() 
+      : `https://${url.trim()}`;
+
+    setSavingLink(true);
+    try {
+      const res = await fetch('/api/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          actividadId,
+          linkTitle: title.trim() || 'Página Web / Index',
+          linkUrl: cleanUrl
+        })
+      });
+
+      if (!res.ok) {
+        let errorMsg = 'Error al registrar el enlace.';
+        try {
+          const errData = await res.json();
+          if (errData.error) errorMsg = errData.error;
+        } catch {}
+        alert(errorMsg);
+      } else {
+        setLinkModalState(null);
+        await loadFiles();
+      }
+    } catch (err) {
+      console.error("Error al registrar link:", err);
+      alert("Error de red al guardar el enlace.");
+    } finally {
+      setSavingLink(false);
+    }
   };
   
   // Preview file modal
@@ -130,20 +199,32 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
     }
   };
 
-  const getFileBadge = (fileName: string) => {
+  const getFileBadge = (fileOrName: any) => {
+    const fileName = typeof fileOrName === 'string' ? fileOrName : fileOrName?.name || '';
+    const isLink = fileOrName?.isLink || fileName.includes('.link.') || fileName.endsWith('.url');
+
+    if (isLink) {
+      return {
+        icon: <ExternalLink className="w-4 h-4 text-emerald-400" />,
+        bg: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40',
+        label: 'LINK'
+      };
+    }
+
     const ext = fileName.split('.').pop()?.toLowerCase() || '';
+
+    if (ext === 'html' || ext === 'htm') {
+      return {
+        icon: <Globe className="w-4 h-4 text-emerald-400" />,
+        bg: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40',
+        label: 'INDEX'
+      };
+    }
     if (ext === 'sql') {
       return {
         icon: <Database className="w-4 h-4 text-cyan-300" />,
         bg: 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40',
         label: 'SQL'
-      };
-    }
-    if (ext === 'html' || ext === 'htm') {
-      return {
-        icon: <Code className="w-4 h-4 text-amber-400" />,
-        bg: 'bg-amber-500/20 text-amber-300 border border-amber-500/40',
-        label: 'HTML'
       };
     }
     if (['js', 'ts', 'json', 'css', 'py', 'java', 'cs', 'cpp', 'c', 'php', 'xml', 'md'].includes(ext)) {
@@ -240,6 +321,7 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
   }, []);
 
   const handleFileUpload = async (actividadId: string, e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!isAdmin) return;
     if (e.target.files && e.target.files.length > 0) {
       const newFiles = Array.from(e.target.files);
 
@@ -280,6 +362,7 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
   };
 
   const handleRemoveFile = async (actividadId: string, fileOrIndex: any) => {
+    if (!isAdmin) return;
     const fileToDelete = typeof fileOrIndex === 'number' 
       ? uploadedFiles[actividadId]?.[fileOrIndex]
       : fileOrIndex;
@@ -529,35 +612,49 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
                 const weekLabel = parts[0];
                 const weekDesc = parts[1] || "";
 
-                const pdfFiles = filesForAct.filter(f => categorizeFile(f.name) === 'pdf');
-                const sqlFiles = filesForAct.filter(f => categorizeFile(f.name) === 'sql');
-                const visualFiles = filesForAct.filter(f => categorizeFile(f.name) === 'visual');
+                const pdfFiles = filesForAct.filter(f => categorizeFile(f) === 'pdf');
+                const sqlFiles = filesForAct.filter(f => categorizeFile(f) === 'sql');
+                const visualFiles = filesForAct.filter(f => categorizeFile(f) === 'visual');
+                const webFiles = filesForAct.filter(f => categorizeFile(f) === 'web');
                 const otherFiles = filesForAct.filter(f => {
-                  const cat = categorizeFile(f.name);
-                  return cat !== 'pdf' && cat !== 'sql' && cat !== 'visual';
+                  const cat = categorizeFile(f);
+                  return cat !== 'pdf' && cat !== 'sql' && cat !== 'visual' && cat !== 'web';
                 });
 
                 const activeCategory = categoryFilter[act.id] || 'all';
 
                 const renderFileRow = (file: any) => {
-                  const badge = getFileBadge(file.name);
+                  const badge = getFileBadge(file);
+                  const isWebLink = file.isLink || file.name.includes('.link.') || file.name.endsWith('.url');
+                  const targetUrl = file.linkUrl || file.url;
+
                   return (
                     <div key={file.path || file.name} className="flex items-center justify-between bg-white/5 hover:bg-white/10 p-2.5 sm:p-3 rounded-xl border border-white/5 transition-colors gap-2">
                       <div 
                         className="flex items-center gap-2.5 sm:gap-3 overflow-hidden pr-2 cursor-pointer flex-1 min-w-0"
-                        onClick={() => setPreviewFile(file)}
-                        title="Haz clic para previsualizar sin descargar"
+                        onClick={() => {
+                          if (isWebLink && file.linkUrl) {
+                            window.open(file.linkUrl, '_blank', 'noopener,noreferrer');
+                          } else {
+                            setPreviewFile(file);
+                          }
+                        }}
+                        title={isWebLink ? `Abrir enlace web: ${file.linkUrl || file.name}` : "Haz clic para previsualizar sin descargar"}
                       >
                         <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${badge.bg}`}>
                           {badge.icon}
                         </div>
                         <div className="flex flex-col min-w-0">
                           <span className="text-xs sm:text-sm text-slate-200 hover:text-cyan-300 truncate font-medium transition-colors">
-                            {file.name}
+                            {file.displayName || file.name}
                           </span>
                           <div className="flex items-center gap-2">
                             <span className="text-[10px] text-cyan-400/80 font-bold tracking-wider">{badge.label}</span>
-                            <span className="text-[10px] text-slate-500 hidden sm:inline">• Clic para ver</span>
+                            {isWebLink && file.linkUrl ? (
+                              <span className="text-[10px] text-emerald-400/80 truncate max-w-[200px] hidden sm:inline">{file.linkUrl}</span>
+                            ) : (
+                              <span className="text-[10px] text-slate-500 hidden sm:inline">• Clic para ver</span>
+                            )}
                           </div>
                         </div>
                         {uploading[`${act.id}-${file.name}`] && (
@@ -567,6 +664,19 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
                       
                       {/* Botones de acción explícitos */}
                       <div className="flex items-center gap-1.5 flex-shrink-0">
+                        {isWebLink && (
+                          <a 
+                            href={file.linkUrl || file.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-2.5 py-1.5 flex items-center gap-1.5 bg-emerald-500/20 hover:bg-emerald-500/40 text-emerald-300 rounded-lg transition-colors cursor-pointer border border-emerald-500/30 text-xs font-semibold"
+                            title="Abrir página web en nueva pestaña"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">Visitar</span>
+                          </a>
+                        )}
+
                         {/* Botón 1: VER ARCHIVO (Previsualizar en panel sin descargar) */}
                         <button 
                           onClick={(e) => {
@@ -575,35 +685,37 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
                             setPreviewFile(file);
                           }}
                           className="px-2.5 py-1.5 flex items-center gap-1.5 bg-blue-500/20 hover:bg-blue-500/40 text-blue-300 rounded-lg transition-colors cursor-pointer border border-blue-500/30 text-xs font-semibold"
-                          title="Ver archivo en el panel interactivo (sin descargar)"
+                          title="Ver en el panel interactivo"
                         >
                           <Eye className="w-3.5 h-3.5" />
                           <span className="hidden sm:inline">Ver</span>
                         </button>
 
-                        {/* Botón 2: DESCARGAR MANUALMENTE */}
-                        <button 
-                          onClick={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            handleDownloadFile(file);
-                          }}
-                          className="px-2.5 py-1.5 flex items-center gap-1.5 bg-cyan-500/20 hover:bg-cyan-500/40 text-cyan-300 rounded-lg transition-colors cursor-pointer border border-cyan-500/30 text-xs font-semibold"
-                          title="Descargar este archivo a tu equipo"
-                          disabled={downloadingFile === file.name}
-                        >
-                          {downloadingFile === file.name ? (
-                            <>
-                              <div className="w-3.5 h-3.5 border-2 border-cyan-300 border-t-transparent rounded-full animate-spin" />
-                              <span className="hidden sm:inline">...</span>
-                            </>
-                          ) : (
-                            <>
-                              <Download className="w-3.5 h-3.5" />
-                              <span className="hidden sm:inline">Descargar</span>
-                            </>
-                          )}
-                        </button>
+                        {/* Botón 2: DESCARGAR MANUALMENTE (solo archivos) */}
+                        {!isWebLink && (
+                          <button 
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              handleDownloadFile(file);
+                            }}
+                            className="px-2.5 py-1.5 flex items-center gap-1.5 bg-cyan-500/20 hover:bg-cyan-500/40 text-cyan-300 rounded-lg transition-colors cursor-pointer border border-cyan-500/30 text-xs font-semibold"
+                            title="Descargar este archivo a tu equipo"
+                            disabled={downloadingFile === file.name}
+                          >
+                            {downloadingFile === file.name ? (
+                              <>
+                                <div className="w-3.5 h-3.5 border-2 border-cyan-300 border-t-transparent rounded-full animate-spin" />
+                                <span className="hidden sm:inline">...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Download className="w-3.5 h-3.5" />
+                                <span className="hidden sm:inline">Descargar</span>
+                              </>
+                            )}
+                          </button>
+                        )}
 
                         {isAdmin && (
                           <button 
@@ -612,8 +724,8 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
                               e.stopPropagation();
                               handleRemoveFile(act.id, file);
                             }}
-                            className="w-8 h-8 flex items-center justify-center bg-red-500/10 hover:bg-red-500/30 text-red-400 rounded-lg transition-colors"
-                            title="Eliminar archivo"
+                            className="w-8 h-8 flex items-center justify-center bg-red-500/10 hover:bg-red-500/30 text-red-400 rounded-lg transition-colors cursor-pointer"
+                            title="Eliminar"
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
@@ -650,20 +762,33 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
                         </div>
                         
                         {isAdmin && (
-                          <label className="cursor-pointer flex-shrink-0 inline-flex items-center justify-center w-9 h-9 bg-cyan-950/50 hover:bg-cyan-500 hover:text-white text-cyan-400 rounded-xl transition-all border border-cyan-500/30 hover:border-transparent group/btn" title="Subir cualquier archivo a esta semana">
-                            <Upload className="w-4 h-4 group-hover/btn:-translate-y-0.5 transition-transform" />
-                            <input 
-                              type="file" 
-                              className="hidden" 
-                              multiple
-                              onChange={(e) => handleFileUpload(act.id, e)}
-                              accept=".html,.htm,.sql,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.json,.js,.ts,.css,.py,.java,.cs,.cpp,.c,.php,.xml,.md,.zip,.rar,.7z,.png,.jpg,.jpeg,.webp,.svg,.bmp"
-                            />
-                          </label>
+                          <div className="flex items-center gap-1.5 flex-shrink-0">
+                            {/* Botón rápido Agregar Link / Index Web */}
+                            <button
+                              type="button"
+                              onClick={() => handleOpenAddLinkModal(act.id, act.nombre)}
+                              className="inline-flex items-center justify-center w-9 h-9 bg-emerald-950/60 hover:bg-emerald-500 hover:text-white text-emerald-400 rounded-xl transition-all border border-emerald-500/40 hover:border-transparent cursor-pointer shadow-sm group/linkbtn"
+                              title="Agregar Link o Index Web a esta semana"
+                            >
+                              <Globe className="w-4 h-4 group-hover/linkbtn:scale-110 transition-transform" />
+                            </button>
+
+                            {/* Botón rápido Subir Archivo */}
+                            <label className="cursor-pointer inline-flex items-center justify-center w-9 h-9 bg-cyan-950/60 hover:bg-cyan-500 hover:text-white text-cyan-400 rounded-xl transition-all border border-cyan-500/40 hover:border-transparent group/btn shadow-sm" title="Subir cualquier archivo a esta semana">
+                              <Upload className="w-4 h-4 group-hover/btn:-translate-y-0.5 transition-transform" />
+                              <input 
+                                type="file" 
+                                className="hidden" 
+                                multiple
+                                onChange={(e) => handleFileUpload(act.id, e)}
+                                accept=".html,.htm,.sql,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.json,.js,.ts,.css,.py,.java,.cs,.cpp,.c,.php,.xml,.md,.zip,.rar,.7z,.png,.jpg,.jpeg,.webp,.svg,.bmp"
+                              />
+                            </label>
+                          </div>
                         )}
                       </div>
 
-                      {/* APARTADOS DE ORDEN (Conforme a referencia imagen) */}
+                      {/* APARTADOS DE ORDEN (Conforme a referencia imagen + Espacio para Links / Index Web) */}
                       <div className="flex flex-col gap-2 mb-4">
                         <div className="grid grid-cols-2 gap-2 sm:gap-2.5">
                           {/* Apartado 1: Ver documento PDF (marcado en rojo) */}
@@ -731,40 +856,77 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
                               {sqlFiles.length}
                             </span>
                           </button>
-                        </div>
 
-                        {/* Apartado 3: Documentación visual (marcado en amarillo) */}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (activeCategory === 'visual') {
-                              setCategoryFilter(prev => ({ ...prev, [act.id]: 'all' }));
-                            } else {
-                              setCategoryFilter(prev => ({ ...prev, [act.id]: 'visual' }));
-                              if (visualFiles.length === 1) {
-                                setPreviewFile(visualFiles[0]);
+                          {/* Apartado 3: Documentación visual (marcado en amarillo) */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (activeCategory === 'visual') {
+                                setCategoryFilter(prev => ({ ...prev, [act.id]: 'all' }));
+                              } else {
+                                setCategoryFilter(prev => ({ ...prev, [act.id]: 'visual' }));
+                                if (visualFiles.length === 1) {
+                                  setPreviewFile(visualFiles[0]);
+                                }
                               }
-                            }
-                          }}
-                          className={`group/btn relative w-full px-3 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between transition-all duration-300 cursor-pointer ${
-                            activeCategory === 'visual'
-                              ? 'bg-amber-950/50 border-amber-400 text-white shadow-[0_0_20px_rgba(251,191,36,0.3)] ring-1 ring-amber-400/50'
-                              : 'bg-[#0B1120]/90 hover:bg-amber-950/20 border-white/10 hover:border-amber-500/40 text-slate-300 hover:text-white'
-                          }`}
-                          title="Documentación visual"
-                        >
-                          <div className="flex items-center gap-2 truncate pr-1">
-                            <ImageIcon className={`w-4 h-4 flex-shrink-0 ${activeCategory === 'visual' ? 'text-amber-400' : 'text-amber-400/80 group-hover/btn:text-amber-300'}`} />
-                            <span className="truncate">Documentación visual</span>
-                          </div>
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full flex-shrink-0 ${
-                            visualFiles.length > 0 
-                              ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' 
-                              : 'bg-white/5 text-slate-500 border border-white/5'
-                          }`}>
-                            {visualFiles.length}
-                          </span>
-                        </button>
+                            }}
+                            className={`group/btn relative px-3 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between transition-all duration-300 cursor-pointer ${
+                              activeCategory === 'visual'
+                                ? 'bg-amber-950/50 border-amber-400 text-white shadow-[0_0_20px_rgba(251,191,36,0.3)] ring-1 ring-amber-400/50'
+                                : 'bg-[#0B1120]/90 hover:bg-amber-950/20 border-white/10 hover:border-amber-500/40 text-slate-300 hover:text-white'
+                            }`}
+                            title="Documentación visual"
+                          >
+                            <div className="flex items-center gap-2 truncate pr-1">
+                              <ImageIcon className={`w-4 h-4 flex-shrink-0 ${activeCategory === 'visual' ? 'text-amber-400' : 'text-amber-400/80 group-hover/btn:text-amber-300'}`} />
+                              <span className="truncate">Documentación visual</span>
+                            </div>
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full flex-shrink-0 ${
+                              visualFiles.length > 0 
+                                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' 
+                                : 'bg-white/5 text-slate-500 border border-white/5'
+                            }`}>
+                              {visualFiles.length}
+                            </span>
+                          </button>
+
+                          {/* Apartado 4: Links / Index Web (marcado en verde esmeralda) */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (activeCategory === 'web') {
+                                setCategoryFilter(prev => ({ ...prev, [act.id]: 'all' }));
+                              } else {
+                                setCategoryFilter(prev => ({ ...prev, [act.id]: 'web' }));
+                                if (webFiles.length === 1) {
+                                  if (webFiles[0].isLink && webFiles[0].linkUrl) {
+                                    window.open(webFiles[0].linkUrl, '_blank', 'noopener,noreferrer');
+                                  } else {
+                                    setPreviewFile(webFiles[0]);
+                                  }
+                                }
+                              }
+                            }}
+                            className={`group/btn relative px-3 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between transition-all duration-300 cursor-pointer ${
+                              activeCategory === 'web'
+                                ? 'bg-emerald-950/50 border-emerald-400 text-white shadow-[0_0_20px_rgba(16,185,129,0.3)] ring-1 ring-emerald-400/50'
+                                : 'bg-[#0B1120]/90 hover:bg-emerald-950/20 border-white/10 hover:border-emerald-500/40 text-slate-300 hover:text-white'
+                            }`}
+                            title="Links e Index de Páginas Web"
+                          >
+                            <div className="flex items-center gap-2 truncate pr-1">
+                              <Globe className={`w-4 h-4 flex-shrink-0 ${activeCategory === 'web' ? 'text-emerald-400' : 'text-emerald-400/80 group-hover/btn:text-emerald-300'}`} />
+                              <span className="truncate">Links / Index Web</span>
+                            </div>
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full flex-shrink-0 ${
+                              webFiles.length > 0 
+                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' 
+                                : 'bg-white/5 text-slate-500 border border-white/5'
+                            }`}>
+                              {webFiles.length}
+                            </span>
+                          </button>
+                        </div>
 
                         {/* Filtro activo: barra rápida para volver a todos */}
                         {activeCategory !== 'all' && (
@@ -772,7 +934,7 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
                             <span className="text-cyan-300 flex items-center gap-1.5">
                               <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></span>
                               Mostrando: <strong className="text-white">
-                                {activeCategory === 'pdf' ? 'Documentos PDF' : activeCategory === 'sql' ? 'Scripts SQL' : 'Documentación Visual'}
+                                {activeCategory === 'pdf' ? 'Documentos PDF' : activeCategory === 'sql' ? 'Scripts SQL' : activeCategory === 'visual' ? 'Documentación Visual' : 'Links / Index Web'}
                               </strong>
                             </span>
                             <button
@@ -786,8 +948,9 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
                         )}
                       </div>
 
-                      {/* Área de Archivos Ordenados */}
-                      <div className="mt-auto bg-[#0B1120]/80 rounded-2xl p-3.5 sm:p-4 border border-white/5 shadow-inner min-h-[90px] flex flex-col justify-center">
+                      {/* Área de Archivos Ordenados (solo si hay archivos o en modo administrador) */}
+                      {(filesForAct.length > 0 || isAdmin) && (
+                        <div className="mt-auto bg-[#0B1120]/80 rounded-2xl p-3.5 sm:p-4 border border-white/5 shadow-inner min-h-[90px] flex flex-col justify-center">
                         {filesForAct.length > 0 ? (
                           <div className="flex flex-col gap-3">
                             {/* 1. SECCIÓN DOCUMENTOS PDF */}
@@ -898,7 +1061,65 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
                               </div>
                             )}
 
-                            {/* 4. SECCIÓN OTROS ARCHIVOS (si existen) */}
+                            {/* 4. SECCIÓN LINKS / INDEX DE PÁGINAS */}
+                            {(activeCategory === 'all' || activeCategory === 'web') && (
+                              <div className={`flex flex-col gap-2 ${activeCategory === 'all' && (pdfFiles.length > 0 || sqlFiles.length > 0 || visualFiles.length > 0) && webFiles.length > 0 ? 'pt-2 border-t border-white/5' : ''}`}>
+                                {(activeCategory === 'all' ? webFiles.length > 0 : true) && (
+                                  <div className="flex items-center justify-between text-xs font-bold text-emerald-300 pb-1 px-1 border-b border-emerald-500/20">
+                                    <div className="flex items-center gap-2">
+                                      <Globe className="w-3.5 h-3.5 text-emerald-400" />
+                                      <span>Links / Index de Páginas ({webFiles.length})</span>
+                                    </div>
+                                    {isAdmin && (
+                                      <div className="flex items-center gap-2">
+                                        <label className="cursor-pointer text-[10px] text-emerald-400 hover:text-emerald-300 flex items-center gap-1 font-semibold" title="Subir archivo .html o index">
+                                          <Upload className="w-3 h-3" />
+                                          <span>+ Subir Index/HTML</span>
+                                          <input type="file" className="hidden" multiple accept=".html,.htm" onChange={(e) => handleFileUpload(act.id, e)} />
+                                        </label>
+                                        <span className="text-white/20">|</span>
+                                        <button 
+                                          type="button" 
+                                          onClick={() => handleOpenAddLinkModal(act.id, act.nombre)}
+                                          className="text-[10px] text-cyan-300 hover:text-cyan-200 flex items-center gap-1 font-semibold cursor-pointer"
+                                          title="Agregar enlace web con URL"
+                                        >
+                                          <ExternalLink className="w-3 h-3" />
+                                          <span>+ Agregar Link</span>
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+
+                                {webFiles.length > 0 ? (
+                                  webFiles.map((file) => renderFileRow(file))
+                                ) : activeCategory === 'web' ? (
+                                  <div className="text-center py-4 bg-white/[0.02] rounded-xl border border-dashed border-emerald-500/20 flex flex-col items-center">
+                                    <p className="text-xs text-slate-400">Sin páginas HTML o enlaces web agregados en esta semana</p>
+                                    {isAdmin && (
+                                      <div className="flex flex-wrap items-center justify-center gap-2 mt-2">
+                                        <label className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 rounded-lg text-xs font-semibold cursor-pointer border border-emerald-500/30">
+                                          <Upload className="w-3 h-3" />
+                                          <span>Subir archivo HTML / Index</span>
+                                          <input type="file" className="hidden" multiple accept=".html,.htm" onChange={(e) => handleFileUpload(act.id, e)} />
+                                        </label>
+                                        <button 
+                                          type="button" 
+                                          onClick={() => handleOpenAddLinkModal(act.id, act.nombre)}
+                                          className="inline-flex items-center gap-1.5 px-3 py-1 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 rounded-lg text-xs font-semibold cursor-pointer border border-cyan-500/30"
+                                        >
+                                          <ExternalLink className="w-3 h-3" />
+                                          <span>Agregar Link / URL</span>
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : null}
+                              </div>
+                            )}
+
+                            {/* 5. SECCIÓN OTROS ARCHIVOS (si existen) */}
                             {activeCategory === 'all' && otherFiles.length > 0 && (
                               <div className="flex flex-col gap-2 pt-2 border-t border-white/5">
                                 <div className="flex items-center justify-between text-xs font-bold text-slate-300 pb-1 px-1 border-b border-white/10">
@@ -909,31 +1130,43 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
                             )}
                           </div>
                         ) : (
-                          <div className="flex flex-col items-center justify-center text-center py-4 opacity-75">
+                          <div className="flex flex-col items-center justify-center text-center py-4 opacity-85">
                             <FileText className="w-7 h-7 text-slate-500 mb-1.5" />
                             <span className="text-xs font-medium text-slate-400">Sin archivos adjuntos en esta semana</span>
-                            {isAdmin && (
-                              <div className="flex flex-wrap items-center justify-center gap-2 mt-3">
-                                <label className="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 text-[11px] font-semibold transition-all">
-                                  <Upload className="w-3 h-3" />
-                                  <span>+ Subir PDF</span>
-                                  <input type="file" className="hidden" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt" onChange={(e) => handleFileUpload(act.id, e)} />
-                                </label>
-                                <label className="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/30 border border-cyan-500/30 text-cyan-300 text-[11px] font-semibold transition-all">
-                                  <Upload className="w-3 h-3" />
-                                  <span>+ Subir SQL</span>
-                                  <input type="file" className="hidden" multiple accept=".sql,.txt,.py,.js,.ts,.html,.css,.json" onChange={(e) => handleFileUpload(act.id, e)} />
-                                </label>
-                                <label className="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/30 text-amber-300 text-[11px] font-semibold transition-all">
-                                  <Upload className="w-3 h-3" />
-                                  <span>+ Subir Foto</span>
-                                  <input type="file" className="hidden" multiple accept="image/*" onChange={(e) => handleFileUpload(act.id, e)} />
-                                </label>
-                              </div>
-                            )}
+                            <div className="flex flex-wrap items-center justify-center gap-2 mt-3">
+                              <label className="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 text-[11px] font-semibold transition-all">
+                                <Upload className="w-3 h-3" />
+                                <span>+ Subir PDF</span>
+                                <input type="file" className="hidden" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt" onChange={(e) => handleFileUpload(act.id, e)} />
+                              </label>
+                              <label className="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/30 border border-cyan-500/30 text-cyan-300 text-[11px] font-semibold transition-all">
+                                <Upload className="w-3 h-3" />
+                                <span>+ Subir SQL</span>
+                                <input type="file" className="hidden" multiple accept=".sql,.txt,.py,.js,.ts,.css,.json" onChange={(e) => handleFileUpload(act.id, e)} />
+                              </label>
+                              <label className="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/30 text-amber-300 text-[11px] font-semibold transition-all">
+                                <Upload className="w-3 h-3" />
+                                <span>+ Subir Foto</span>
+                                <input type="file" className="hidden" multiple accept="image/*" onChange={(e) => handleFileUpload(act.id, e)} />
+                              </label>
+                              <label className="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-500/30 text-emerald-300 text-[11px] font-semibold transition-all">
+                                <Upload className="w-3 h-3" />
+                                <span>+ Subir Index/HTML</span>
+                                <input type="file" className="hidden" multiple accept=".html,.htm" onChange={(e) => handleFileUpload(act.id, e)} />
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenAddLinkModal(act.id, act.nombre)}
+                                className="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 text-[11px] font-semibold transition-all shadow-sm"
+                              >
+                                <Globe className="w-3 h-3" />
+                                <span>+ Agregar Link Web</span>
+                              </button>
+                            </div>
                           </div>
                         )}
-                      </div>
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
@@ -1220,6 +1453,96 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
                 );
               })()}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal para Agregar Enlace / Link Web */}
+      {linkModalState && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
+          <div className="relative w-full max-w-lg bg-[#0B1120] border border-cyan-500/40 rounded-3xl p-6 sm:p-8 shadow-[0_0_50px_rgba(6,182,212,0.25)] flex flex-col gap-5">
+            <div className="flex items-center justify-between pb-3 border-b border-white/10">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
+                  <Globe className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-white text-lg font-bold">Agregar Enlace / Página Web</h3>
+                  <p className="text-xs text-cyan-300/80 truncate max-w-[280px]">
+                    {linkModalState.actividadNombre}
+                  </p>
+                </div>
+              </div>
+              <button 
+                type="button"
+                onClick={() => setLinkModalState(null)}
+                className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveLink} className="flex flex-col gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Título o Nombre de la Página
+                </label>
+                <input 
+                  type="text" 
+                  required
+                  value={linkModalState.title}
+                  onChange={(e) => setLinkModalState(prev => prev ? { ...prev, title: e.target.value } : null)}
+                  placeholder="Ej: Manual SQL Server - Index Interactivo"
+                  className="w-full px-4 py-2.5 rounded-xl bg-[#070d17] border border-cyan-500/30 text-white placeholder-slate-500 text-sm focus:outline-none focus:border-cyan-400 transition-colors"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  URL o Enlace Web (https://...)
+                </label>
+                <input 
+                  type="text" 
+                  required
+                  value={linkModalState.url}
+                  onChange={(e) => setLinkModalState(prev => prev ? { ...prev, url: e.target.value } : null)}
+                  placeholder="https://ejemplo.com o http://localhost:3000/..."
+                  className="w-full px-4 py-2.5 rounded-xl bg-[#070d17] border border-cyan-500/30 text-white placeholder-slate-500 text-sm focus:outline-none focus:border-cyan-400 font-mono transition-colors"
+                />
+              </div>
+
+              <div className="flex items-center gap-2 text-[11px] text-slate-400 bg-white/5 p-3 rounded-xl border border-white/5">
+                <Sparkles className="w-4 h-4 text-cyan-400 flex-shrink-0" />
+                <span>Este enlace se guardará en tu portafolio y podrás visitarlo directamente o abrirlo en el visor interactivo.</span>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setLinkModalState(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-white bg-white/5 hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingLink}
+                  className="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 transition-all shadow-[0_0_20px_rgba(16,185,129,0.3)] flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  {savingLink ? (
+                    <>
+                      <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      <span>Guardando...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Guardar Enlace</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

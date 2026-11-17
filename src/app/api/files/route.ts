@@ -24,8 +24,35 @@ export async function GET() {
       const fileName = parts.slice(2).join('/');
       const realName = fileName.replace(/^\d+-/, '');
 
+      let isLink = false;
+      let linkUrl = '';
+      let displayName = realName;
+
+      // Detectar si es un enlace web (.link.html o .url)
+      if (realName.endsWith('.link.html') || realName.endsWith('.url')) {
+        isLink = true;
+        displayName = realName.replace(/\.link\.html$/, '').replace(/\.url$/, '').replace(/_/g, ' ');
+        
+        // Intentar leer la URL de destino del archivo local
+        const localFullPath = path.join(process.cwd(), filePath);
+        if (fs.existsSync(localFullPath)) {
+          try {
+            const content = fs.readFileSync(localFullPath, 'utf-8');
+            const targetMatch = content.match(/<!--\s*WEB_LINK_TARGET:\s*(.*?)\s*-->/) || content.match(/URL=(.*)/);
+            if (targetMatch && targetMatch[1]) {
+              linkUrl = targetMatch[1].trim();
+            }
+          } catch {
+            // ignorar
+          }
+        }
+      }
+
       const fileObj = {
         name: realName,
+        displayName: displayName,
+        isLink: isLink,
+        linkUrl: linkUrl,
         url: `/api/files/raw?path=${encodeURIComponent(filePath)}&name=${encodeURIComponent(realName)}`,
         rawGithubUrl: GITHUB_OWNER && GITHUB_REPO 
           ? `https://raw.githubusercontent.com/${GITHUB_OWNER}/${GITHUB_REPO}/${GITHUB_BRANCH}/${filePath}`
