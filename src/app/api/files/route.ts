@@ -5,12 +5,19 @@ import path from 'path';
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
+function encodeRepoPath(filePath: string): string {
+  return filePath
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+}
+
 export async function GET() {
   try {
-    const GITHUB_OWNER = process.env.GITHUB_OWNER;
-    const GITHUB_REPO = process.env.GITHUB_REPO;
-    const GITHUB_BRANCH = process.env.GITHUB_BRANCH || 'main';
-    const GITHUB_TOKEN = process.env.GITHUB_TOKEN; 
+    const GITHUB_OWNER = process.env.GITHUB_OWNER?.trim();
+    const GITHUB_REPO = process.env.GITHUB_REPO?.trim();
+    const GITHUB_BRANCH = (process.env.GITHUB_BRANCH || 'main').trim();
+    const GITHUB_TOKEN = process.env.GITHUB_TOKEN?.trim();
 
     // Group files by actividadId
     const filesByActivity: Record<string, any[]> = {};
@@ -32,7 +39,7 @@ export async function GET() {
       if (realName.endsWith('.link.html') || realName.endsWith('.url')) {
         isLink = true;
         displayName = realName.replace(/\.link\.html$/, '').replace(/\.url$/, '').replace(/_/g, ' ');
-        
+
         // Intentar leer la URL de destino del archivo local
         const localFullPath = path.join(process.cwd(), filePath);
         if (fs.existsSync(localFullPath)) {
@@ -54,8 +61,8 @@ export async function GET() {
         isLink: isLink,
         linkUrl: linkUrl,
         url: `/api/files/raw?path=${encodeURIComponent(filePath)}&name=${encodeURIComponent(realName)}`,
-        rawGithubUrl: GITHUB_OWNER && GITHUB_REPO 
-          ? `https://raw.githubusercontent.com/${GITHUB_OWNER}/${GITHUB_REPO}/${GITHUB_BRANCH}/${filePath}`
+        rawGithubUrl: GITHUB_OWNER && GITHUB_REPO
+          ? `https://raw.githubusercontent.com/${GITHUB_OWNER}/${GITHUB_REPO}/${GITHUB_BRANCH}/${encodeRepoPath(filePath)}`
           : '',
         path: filePath,
         sha: sha
@@ -76,7 +83,13 @@ export async function GET() {
           headers['Authorization'] = `Bearer ${GITHUB_TOKEN}`;
         }
 
-        const response = await fetch(url, { headers, cache: 'no-store' });
+        let response = await fetch(url, { headers, cache: 'no-store' });
+
+        // Fallback for public repos if token failed/expired
+        if ((response.status === 401 || response.status === 403) && GITHUB_TOKEN) {
+          response = await fetch(url, { headers: { 'User-Agent': 'PortfolioApp' }, cache: 'no-store' });
+        }
+
         if (response.ok) {
           const data = await response.json();
           const allFiles = data.tree || [];
@@ -136,56 +149,89 @@ export async function GET() {
 
 export async function DELETE(request: Request) {
   try {
-    const { path: filePath, sha } = await request.json();
+    const { path: filePath, sha: initialSha } = await request.json();
 
-    if (!filePath) {
-      return NextResponse.json({ error: "Missing path" }, { status: 400 });
+    if (!filePath || filePath.includes('..') || !filePath.startsWith('uploads/')) {
+      return NextResponse.json({ error: "Ruta de archivo inválida." }, { status: 400 });
     }
 
+    const isVercel = Boolean(process.env.VERCEL);
+
     // Delete locally if exists
+    let localDeleted = false;
     try {
       const relSubPath = filePath.replace(/^uploads[\\/]/, '');
       const localFullPath = path.join(process.cwd(), 'uploads', relSubPath);
       if (fs.existsSync(localFullPath)) {
         fs.unlinkSync(localFullPath);
+        localDeleted = true;
       }
     } catch (err) {
       console.warn('Local file delete warning:', err);
     }
 
-    const GITHUB_TOKEN = process.env.GITHUB_TOKEN;
-    const GITHUB_OWNER = process.env.GITHUB_OWNER; 
-    const GITHUB_REPO = process.env.GITHUB_REPO;
-    const GITHUB_BRANCH = process.env.GITHUB_BRANCH || 'main';
+    const GITHUB_TOKEN = process.env.GITHUB_TOKEN?.trim();
+    const GITHUB_OWNER = process.env.GITHUB_OWNER?.trim();
+    const GITHUB_REPO = process.env.GITHUB_REPO?.trim();
+    const GITHUB_BRANCH = (process.env.GITHUB_BRANCH || 'main').trim();
 
-    if (GITHUB_TOKEN && GITHUB_OWNER && GITHUB_REPO && sha) {
-      const url = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${filePath}`;
+    if (GITHUB_TOKEN && GITHUB_OWNER && GITHUB_REPO) {
+      const encodedPath = encodeRepoPath(filePath);
+      const url = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${encodedPath}`;
+      let sha = initialSha;
 
-      const response = await fetch(url, {
-        method: 'DELETE',
-        headers: {
-          'Authorization': `Bearer ${GITHUB_TOKEN}`,
-          'Content-Type': 'application/json',
-          'User-Agent': 'PortfolioApp',
-        },
-        body: JSON.stringify({
-          message: `Delete file: ${filePath}`,
-          sha: sha,
-          branch: GITHUB_BRANCH,
-        }),
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        console.error("GitHub API Error on delete:", data);
-        return NextResponse.json({ error: "Failed to delete from GitHub", details: data }, { status: response.status });
+      // Resolve sha from GitHub if missing
+      if (!sha) {
+        try {
+          const infoRes = await fetch(`${url}?ref=${GITHUB_BRANCH}`, {
+            headers: {
+              'Authorization': `Bearer ${GITHUB_TOKEN}`,
+              'User-Agent': 'PortfolioApp',
+            },
+            cache: 'no-store',
+          });
+          if (infoRes.ok) {
+            const infoData = await infoRes.json();
+            sha = infoData?.sha || '';
+          }
+        } catch {
+          // ignore lookup failure
+        }
       }
 
-      return NextResponse.json({ success: true, data: data });
+      if (sha) {
+        const response = await fetch(url, {
+          method: 'DELETE',
+          headers: {
+            'Authorization': `Bearer ${GITHUB_TOKEN}`,
+            'Content-Type': 'application/json',
+            'User-Agent': 'PortfolioApp',
+          },
+          body: JSON.stringify({
+            message: `Delete file: ${filePath}`,
+            sha: sha,
+            branch: GITHUB_BRANCH,
+          }),
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          console.error("GitHub API Error on delete:", data);
+          if (isVercel || !localDeleted) {
+            return NextResponse.json({ error: "No se pudo eliminar en GitHub", details: data }, { status: response.status });
+          }
+        }
+
+        return NextResponse.json({ success: true, data });
+      } else if (isVercel) {
+        return NextResponse.json({ error: "No se encontró el archivo en GitHub para eliminarlo." }, { status: 404 });
+      }
+    } else if (isVercel) {
+      return NextResponse.json({ error: "GITHUB_TOKEN no configurado en Vercel." }, { status: 500 });
     }
 
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true, localDeleted });
 
   } catch (error) {
     console.error("Server error during delete:", error);

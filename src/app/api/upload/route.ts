@@ -4,24 +4,46 @@ import path from 'path';
 
 export const dynamic = 'force-dynamic';
 
+function encodeRepoPath(filePath: string): string {
+  return filePath
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+}
+
+function sanitizeFileName(rawName: string): string {
+  const baseName = path.basename(rawName).trim();
+  const cleaned = baseName
+    .replace(/[\\/#?%*:|"<>]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || `archivo_${Date.now()}`;
+}
+
 export async function POST(request: Request) {
   try {
     const contentType = request.headers.get('content-type') || '';
+    const isVercel = Boolean(process.env.VERCEL);
+
+    const GITHUB_TOKEN = process.env.GITHUB_TOKEN?.trim();
+    const GITHUB_OWNER = process.env.GITHUB_OWNER?.trim();
+    const GITHUB_REPO = process.env.GITHUB_REPO?.trim();
+    const GITHUB_BRANCH = (process.env.GITHUB_BRANCH || 'main').trim();
 
     // CASO 1: Registro de Enlace / Link Web (JSON)
     if (contentType.includes('application/json')) {
       const body = await request.json();
       const { linkUrl, linkTitle, actividadId } = body;
 
-      if (!linkUrl || !actividadId) {
-        return NextResponse.json({ error: "URL y Actividad son obligatorias." }, { status: 400 });
+      if (!linkUrl || !actividadId || !/^[a-zA-Z0-9_-]+$/.test(actividadId)) {
+        return NextResponse.json({ error: "URL y Actividad válida son obligatorias." }, { status: 400 });
       }
 
       const cleanTitle = (linkTitle || 'Enlace_Web')
         .trim()
         .replace(/[^\w\s\-\.\u00C0-\u017F]/gi, '')
         .replace(/\s+/g, '_')
-        .slice(0, 60);
+        .slice(0, 60) || 'Enlace_Web';
 
       const htmlContent = `<!DOCTYPE html>
 <html lang="es">
@@ -82,27 +104,27 @@ export async function POST(request: Request) {
       const buffer = Buffer.from(htmlContent, 'utf-8');
       const base64Content = buffer.toString('base64');
 
-      // 1. Guardar localmente
+      let localSaved = false;
       try {
         const localDir = path.join(process.cwd(), 'uploads', actividadId);
         if (!fs.existsSync(localDir)) {
           fs.mkdirSync(localDir, { recursive: true });
         }
         fs.writeFileSync(path.join(process.cwd(), filePath), buffer);
+        localSaved = true;
       } catch (err) {
-        console.error("Local write error for link:", err);
+        console.warn("Local write warning for link:", err);
       }
 
-      // 2. Intentar respaldar en GitHub si hay credenciales válidas
-      const GITHUB_TOKEN = process.env.GITHUB_TOKEN;
-      const GITHUB_OWNER = process.env.GITHUB_OWNER; 
-      const GITHUB_REPO = process.env.GITHUB_REPO;
-      const GITHUB_BRANCH = process.env.GITHUB_BRANCH || 'main';
+      let githubUploaded = false;
+      let githubSha = '';
+      let githubError = '';
+      let githubStatus = 500;
 
       if (GITHUB_TOKEN && GITHUB_OWNER && GITHUB_REPO) {
         try {
-          const url = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${filePath}`;
-          await fetch(url, {
+          const url = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${encodeRepoPath(filePath)}`;
+          const response = await fetch(url, {
             method: 'PUT',
             headers: {
               'Authorization': `Bearer ${GITHUB_TOKEN}`,
@@ -110,17 +132,59 @@ export async function POST(request: Request) {
               'User-Agent': 'PortfolioApp',
             },
             body: JSON.stringify({
-              message: `Add web link: ${linkTitle} for ${actividadId}`,
+              message: `Add web link: ${linkTitle || cleanTitle} for ${actividadId}`,
               content: base64Content,
               branch: GITHUB_BRANCH,
             }),
           });
-        } catch (err) {
-          console.warn("GitHub link sync warning (local saved):", err);
+
+          if (response.ok) {
+            const ghData = await response.json();
+            githubUploaded = true;
+            githubSha = ghData?.content?.sha || '';
+          } else {
+            githubStatus = response.status;
+            const errBody = await response.text();
+            githubError = `GitHub respondió (${response.status}): ${errBody}`;
+            console.warn("GitHub link sync warning:", githubError);
+          }
+        } catch (err: any) {
+          githubError = err?.message || 'Error de conexión con GitHub';
+          console.warn("GitHub link sync error:", err);
         }
+      } else {
+        githubError = 'Faltan variables GITHUB_TOKEN, GITHUB_OWNER o GITHUB_REPO en el servidor.';
       }
 
-      return NextResponse.json({ success: true, filePath, isLink: true, linkUrl });
+      if ((isVercel && !githubUploaded) || (!localSaved && !githubUploaded)) {
+        return NextResponse.json(
+          { error: githubError || 'No se pudo guardar el enlace en el servidor.' },
+          { status: githubStatus >= 400 ? githubStatus : 500 }
+        );
+      }
+
+      const realName = `${cleanTitle}.link.html`;
+      return NextResponse.json({
+        success: true,
+        filePath,
+        isLink: true,
+        linkUrl,
+        localSaved,
+        githubUploaded,
+        warning: !githubUploaded && localSaved ? githubError : undefined,
+        file: {
+          name: realName,
+          displayName: cleanTitle.replace(/_/g, ' '),
+          isLink: true,
+          linkUrl,
+          url: `/api/files/raw?path=${encodeURIComponent(filePath)}&name=${encodeURIComponent(realName)}`,
+          rawGithubUrl: GITHUB_OWNER && GITHUB_REPO
+            ? `https://raw.githubusercontent.com/${GITHUB_OWNER}/${GITHUB_REPO}/${GITHUB_BRANCH}/${encodeRepoPath(filePath)}`
+            : '',
+          path: filePath,
+          sha: githubSha,
+        }
+      });
     }
 
     // CASO 2: Subida de Archivos (FormData)
@@ -128,35 +192,37 @@ export async function POST(request: Request) {
     const file = formData.get('file') as File;
     const actividadId = formData.get('actividadId') as string;
 
-    if (!file) {
-      return NextResponse.json({ error: "File is required." }, { status: 400 });
+    if (!file || !actividadId || !/^[a-zA-Z0-9_-]+$/.test(actividadId)) {
+      return NextResponse.json({ error: "El archivo y una semana válida son obligatorios." }, { status: 400 });
     }
 
+    const safeName = sanitizeFileName(file.name);
     const buffer = Buffer.from(await file.arrayBuffer());
     const base64Content = buffer.toString('base64');
-    const filePath = `uploads/${actividadId}/${Date.now()}-${file.name}`;
+    const filePath = `uploads/${actividadId}/${Date.now()}-${safeName}`;
 
-    // 1. Guardar siempre en local primero
+    // 1. Guardar en local si el sistema de archivos lo permite
+    let localSaved = false;
     try {
       const localDir = path.join(process.cwd(), 'uploads', actividadId);
       if (!fs.existsSync(localDir)) {
         fs.mkdirSync(localDir, { recursive: true });
       }
       fs.writeFileSync(path.join(process.cwd(), filePath), buffer);
+      localSaved = true;
     } catch (err) {
-      console.warn("Local write error:", err);
+      console.warn("Local write warning:", err);
     }
 
-    // 2. Intentar subir a GitHub
-    const GITHUB_TOKEN = process.env.GITHUB_TOKEN;
-    const GITHUB_OWNER = process.env.GITHUB_OWNER; 
-    const GITHUB_REPO = process.env.GITHUB_REPO;
-    const GITHUB_BRANCH = process.env.GITHUB_BRANCH || 'main';
-
+    // 2. Subir a GitHub (repositorio persistente)
     let githubUploaded = false;
+    let githubSha = '';
+    let githubError = '';
+    let githubStatus = 500;
+
     if (GITHUB_TOKEN && GITHUB_OWNER && GITHUB_REPO) {
       try {
-        const url = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${filePath}`;
+        const url = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${encodeRepoPath(filePath)}`;
         const response = await fetch(url, {
           method: 'PUT',
           headers: {
@@ -165,26 +231,67 @@ export async function POST(request: Request) {
             'User-Agent': 'PortfolioApp',
           },
           body: JSON.stringify({
-            message: `Upload file: ${file.name} for ${actividadId}`,
+            message: `Upload file: ${safeName} for ${actividadId}`,
             content: base64Content,
             branch: GITHUB_BRANCH,
           }),
         });
 
         if (response.ok) {
+          const ghData = await response.json();
           githubUploaded = true;
+          githubSha = ghData?.content?.sha || '';
         } else {
-          console.warn("GitHub upload returned non-ok, but saved locally:", await response.text());
+          githubStatus = response.status;
+          let parsedMsg = '';
+          try {
+            const errJson = await response.json();
+            parsedMsg = errJson?.message || JSON.stringify(errJson);
+          } catch {
+            parsedMsg = await response.text();
+          }
+          githubError = response.status === 401
+            ? 'El token de GitHub (GITHUB_TOKEN) expiró o es inválido (401).'
+            : `Error de GitHub (${response.status}): ${parsedMsg}`;
+          console.warn("GitHub upload failed:", githubError);
         }
-      } catch (err) {
-        console.warn("GitHub upload error (saved locally):", err);
+      } catch (err: any) {
+        githubError = err?.message || 'Error de red al conectar con GitHub.';
+        console.warn("GitHub upload error:", err);
       }
+    } else {
+      githubError = 'Configuración de GitHub incompleta (GITHUB_TOKEN/OWNER/REPO).';
     }
 
-    return NextResponse.json({ success: true, filePath, githubUploaded });
+    if ((isVercel && !githubUploaded) || (!localSaved && !githubUploaded)) {
+      return NextResponse.json(
+        { error: githubError || 'No se pudo guardar el archivo en el almacenamiento persistente.' },
+        { status: githubStatus >= 400 ? githubStatus : 500 }
+      );
+    }
+
+    return NextResponse.json({
+      success: true,
+      filePath,
+      localSaved,
+      githubUploaded,
+      warning: !githubUploaded && localSaved ? `Guardado localmente, pero no se sincronizó a GitHub: ${githubError}` : undefined,
+      file: {
+        name: safeName,
+        displayName: safeName,
+        isLink: false,
+        linkUrl: '',
+        url: `/api/files/raw?path=${encodeURIComponent(filePath)}&name=${encodeURIComponent(safeName)}`,
+        rawGithubUrl: GITHUB_OWNER && GITHUB_REPO
+          ? `https://raw.githubusercontent.com/${GITHUB_OWNER}/${GITHUB_REPO}/${GITHUB_BRANCH}/${encodeRepoPath(filePath)}`
+          : '',
+        path: filePath,
+        sha: githubSha,
+      }
+    });
 
   } catch (error) {
     console.error("Server error:", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    return NextResponse.json({ error: "Error interno del servidor al procesar el archivo." }, { status: 500 });
   }
 }

@@ -88,8 +88,16 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
         } catch {}
         alert(errorMsg);
       } else {
+        const resData = await res.json().catch(() => ({}));
         setLinkModalState(null);
         await loadFiles();
+        if (resData?.file) {
+          setUploadedFiles(prev => {
+            const existing = prev[actividadId] || [];
+            if (existing.some(f => f.path === resData.file.path)) return prev;
+            return { ...prev, [actividadId]: [...existing, resData.file] };
+          });
+        }
       }
     } catch (err) {
       console.error("Error al registrar link:", err);
@@ -321,11 +329,22 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
   }, []);
 
   const handleFileUpload = async (actividadId: string, e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!isAdmin) return;
+    const inputEl = e.currentTarget;
+    if (!isAdmin) {
+      inputEl.value = '';
+      return;
+    }
     if (e.target.files && e.target.files.length > 0) {
       const newFiles = Array.from(e.target.files);
+      const isHosted = typeof window !== 'undefined' && !['localhost', '127.0.0.1'].includes(window.location.hostname);
 
       for (const file of newFiles) {
+        if (isHosted && file.size > 4.3 * 1024 * 1024) {
+          const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+          alert(`El archivo "${file.name}" (${sizeMb} MB) supera el límite de 4.5 MB permitido por Vercel.\n\nPara subir archivos pesados, súbelo desde localhost (http://localhost:3000) y luego sincronízalo, o comprímelo por debajo de 4.3 MB.`);
+          continue;
+        }
+
         setUploading(prev => ({ ...prev, [`${actividadId}-${file.name}`]: true }));
         try {
           const formData = new FormData();
@@ -338,18 +357,36 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
           });
           
           if (!res.ok) {
-             let errorMsg = 'Verifica tu Token en Vercel';
+             let errorMsg = 'No se pudo completar la subida al servidor.';
              try {
                const errorData = await res.json();
                if (errorData.error) errorMsg = errorData.error;
              } catch {
                if (res.status === 413) {
-                 errorMsg = 'El archivo es demasiado grande (máx 4.5MB).';
+                 errorMsg = 'El archivo es demasiado grande para Vercel (máx 4.5 MB).';
                }
              }
              alert(`Error al subir ${file.name}: ${errorMsg}`);
           } else {
+             const resData = await res.json().catch(() => ({}));
+             if (resData?.file) {
+               setUploadedFiles(prev => {
+                 const existing = prev[actividadId] || [];
+                 if (existing.some(f => f.path === resData.file.path)) return prev;
+                 return { ...prev, [actividadId]: [...existing, resData.file] };
+               });
+             }
              await loadFiles();
+             if (resData?.file) {
+               setUploadedFiles(prev => {
+                 const existing = prev[actividadId] || [];
+                 if (existing.some(f => f.path === resData.file.path)) return prev;
+                 return { ...prev, [actividadId]: [...existing, resData.file] };
+               });
+             }
+             if (resData?.warning) {
+               alert(resData.warning);
+             }
           }
         } catch (error: any) {
           console.error("Error de red:", error);
@@ -359,6 +396,7 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
         }
       }
     }
+    inputEl.value = '';
   };
 
   const handleRemoveFile = async (actividadId: string, fileOrIndex: any) => {
@@ -951,6 +989,17 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
                       {/* Área de Archivos Ordenados (solo si hay archivos o en modo administrador) */}
                       {(filesForAct.length > 0 || isAdmin) && (
                         <div className="mt-auto bg-[#0B1120]/80 rounded-2xl p-3.5 sm:p-4 border border-white/5 shadow-inner min-h-[90px] flex flex-col justify-center">
+                        {Object.entries(uploading).some(([k, v]) => v && k.startsWith(`${act.id}-`)) && (
+                          <div className="mb-3 px-3 py-2 rounded-xl bg-cyan-950/60 border border-cyan-400/40 flex items-center gap-2.5 text-xs text-cyan-200 animate-pulse">
+                            <div className="w-4 h-4 border-2 border-cyan-300 border-t-transparent rounded-full animate-spin flex-shrink-0" />
+                            <span className="truncate font-medium">
+                              Subiendo: {Object.entries(uploading)
+                                .filter(([k, v]) => v && k.startsWith(`${act.id}-`))
+                                .map(([k]) => k.slice(`${act.id}-`.length))
+                                .join(', ')}
+                            </span>
+                          </div>
+                        )}
                         {filesForAct.length > 0 ? (
                           <div className="flex flex-col gap-3">
                             {/* 1. SECCIÓN DOCUMENTOS PDF */}

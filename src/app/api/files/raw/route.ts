@@ -90,6 +90,14 @@ export async function GET(request: Request) {
         cache: 'no-store',
       });
 
+      // Retry without Authorization if token expired/rejected on a public repo
+      if ((res.status === 401 || res.status === 403) && GITHUB_TOKEN) {
+        res = await fetch(rawUrl, {
+          headers: { 'User-Agent': 'PortfolioApp' },
+          cache: 'no-store',
+        });
+      }
+
       // Fallback: GitHub Contents API with Accept: application/vnd.github.raw
       if (!res.ok) {
         const apiUrl = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${encodedPath}?ref=${GITHUB_BRANCH}`;
@@ -104,6 +112,16 @@ export async function GET(request: Request) {
           headers: apiHeaders,
           cache: 'no-store',
         });
+
+        if ((res.status === 401 || res.status === 403) && GITHUB_TOKEN) {
+          res = await fetch(apiUrl, {
+            headers: {
+              'Accept': 'application/vnd.github.raw',
+              'User-Agent': 'PortfolioApp',
+            },
+            cache: 'no-store',
+          });
+        }
       }
 
       if (!res.ok) {
