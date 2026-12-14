@@ -1,12 +1,13 @@
 "use client";
 
 import React, { useState } from "react";
-import { Lock, User, ChevronDown, CheckCircle2 } from "lucide-react";
+import { Lock, User, ChevronDown, CheckCircle2, Eye, EyeOff } from "lucide-react";
 import { Trabajos } from "./Trabajos";
 
 export function Login() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -17,17 +18,20 @@ export function Login() {
     setIsLoading(true);
     setError("");
     
+    const normalizedEmail = email.trim().toLowerCase();
+    const trimmedPassword = password.trim();
+    const validEmails = ["admin@ms.upla.edu.pe", "admin@upla.edu.pe"];
+    const validPasswords = ["123", "admin"];
+
     setTimeout(() => {
-      if (email === "admin@ms.upla.edu.pe" && password === "123") {
-        setSuccess(true);
-      } else if (email === "admin@upla.edu.pe" && password === "admin") {
+      if (validEmails.includes(normalizedEmail) && validPasswords.includes(trimmedPassword)) {
         setSuccess(true);
       } else {
         setError("Credenciales incorrectas.");
         setSuccess(false);
       }
       setIsLoading(false);
-    }, 800);
+    }, 500);
   };
 
   if (success) {
@@ -139,13 +143,21 @@ export function Login() {
                 <Lock className="h-5 w-5 text-slate-400" />
               </div>
               <input
-                type="password"
+                type={showPassword ? "text" : "password"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full pl-12 pr-4 py-2.5 bg-[#1E252F] border border-[#1E252F] rounded-full text-white placeholder-slate-400 focus:outline-none focus:border-cyan-400 transition-all text-sm font-medium tracking-widest"
+                className="w-full pl-12 pr-11 py-2.5 bg-[#1E252F] border border-[#1E252F] rounded-full text-white placeholder-slate-400 focus:outline-none focus:border-cyan-400 transition-all text-sm font-medium tracking-widest"
                 placeholder="CONTRASEÑA"
                 required
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                className="absolute inset-y-0 right-0 pr-4 flex items-center text-slate-400 hover:text-cyan-400 transition-colors cursor-pointer"
+                title={showPassword ? "Ocultar contraseña" : "Ver contraseña"}
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
             </div>
 
             {/* Checkbox y Forgot Password */}
@@ -184,8 +196,8 @@ export function Login() {
             </div>
             
             {/* Texto oculto para demo */}
-            <div className="text-center pt-4 opacity-50 hover:opacity-100 transition-opacity">
-               <p className="text-[10px] text-slate-500">Demo: admin@ms.upla.edu.pe / 123</p>
+            <div className="text-center pt-4 opacity-60 hover:opacity-100 transition-opacity">
+               <p className="text-[10px] text-slate-400">Acceso: admin@ms.upla.edu.pe / 123 o admin</p>
             </div>
           </form>
         </div>
