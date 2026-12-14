@@ -10,6 +10,7 @@ import {
 export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
   const [uploadedFiles, setUploadedFiles] = useState<Record<string, any[]>>({});
   const [uploading, setUploading] = useState<Record<string, boolean>>({});
+  const [deletingPaths, setDeletingPaths] = useState<Record<string, boolean>>({});
   const [loadingFiles, setLoadingFiles] = useState<boolean>(false);
   
   // Selected unit for the modal
@@ -406,9 +407,12 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
       : fileOrIndex;
 
     if (!fileToDelete) return;
+    const deleteKey = fileToDelete.path || fileToDelete.name;
+    if (deletingPaths[deleteKey]) return;
 
     if (!confirm(`¿Estás seguro de que quieres eliminar ${fileToDelete.name}?`)) return;
     
+    setDeletingPaths(prev => ({ ...prev, [deleteKey]: true }));
     try {
       const res = await fetch('/api/files', {
         method: 'DELETE',
@@ -420,25 +424,27 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
       });
 
       if (!res.ok) {
-        const errorData = await res.json();
+        const errorData = await res.json().catch(() => ({}));
         alert(`Error eliminando el archivo: ${errorData.error || 'Error desconocido'}`);
         return;
       }
+
+      setUploadedFiles(prev => {
+        const updatedFiles = (prev[actividadId] || []).filter(
+          (f) => fileToDelete.path ? f.path !== fileToDelete.path : f.name !== fileToDelete.name
+        );
+        return {
+          ...prev,
+          [actividadId]: updatedFiles
+        };
+      });
+      setPreviewFile(prev => (prev && prev.url === fileToDelete.url ? null : prev));
     } catch (err) {
       console.error("Error al eliminar", err);
       alert('Error de red al eliminar el archivo.');
-      return;
+    } finally {
+      setDeletingPaths(prev => ({ ...prev, [deleteKey]: false }));
     }
-
-    setUploadedFiles(prev => {
-      const updatedFiles = (prev[actividadId] || []).filter(
-        (f) => f.path !== fileToDelete.path && f.name !== fileToDelete.name
-      );
-      return {
-        ...prev,
-        [actividadId]: updatedFiles
-      };
-    });
   };
 
   const unidades = [
@@ -762,10 +768,15 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
                               e.stopPropagation();
                               handleRemoveFile(act.id, file);
                             }}
-                            className="w-8 h-8 flex items-center justify-center bg-red-500/10 hover:bg-red-500/30 text-red-400 rounded-lg transition-colors cursor-pointer"
+                            disabled={Boolean(deletingPaths[file.path || file.name])}
+                            className="w-8 h-8 flex items-center justify-center bg-red-500/10 hover:bg-red-500/30 text-red-400 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
                             title="Eliminar"
                           >
-                            <X className="w-3.5 h-3.5" />
+                            {deletingPaths[file.path || file.name] ? (
+                              <div className="w-3.5 h-3.5 border-2 border-red-400 border-t-transparent rounded-full animate-spin" />
+                            ) : (
+                              <X className="w-3.5 h-3.5" />
+                            )}
                           </button>
                         )}
                       </div>

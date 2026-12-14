@@ -75,6 +75,7 @@ export async function GET() {
     };
 
     // 1. Fetch from GitHub Tree API (if config is set)
+    let githubLoaded = false;
     if (GITHUB_OWNER && GITHUB_REPO) {
       try {
         const url = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/git/trees/${GITHUB_BRANCH}?recursive=1`;
@@ -102,32 +103,36 @@ export async function GET() {
               addFileObj(actividadId, file.path, file.sha);
             }
           });
+          githubLoaded = true;
         }
       } catch (err) {
         console.warn('GitHub Tree API fetch failed, will rely on local folder if present:', err);
       }
     }
 
-    // 2. Also scan local uploads directory (for local dev or newly uploaded files)
-    try {
-      const localUploadsDir = path.join(process.cwd(), 'uploads');
-      if (fs.existsSync(localUploadsDir)) {
-        const actDirs = fs.readdirSync(localUploadsDir, { withFileTypes: true });
-        for (const actDir of actDirs) {
-          if (actDir.isDirectory()) {
-            const actPath = path.join(localUploadsDir, actDir.name);
-            const files = fs.readdirSync(actPath, { withFileTypes: true });
-            for (const file of files) {
-              if (file.isFile()) {
-                const relPath = `uploads/${actDir.name}/${file.name}`.replace(/\\/g, '/');
-                addFileObj(actDir.name, relPath, '');
+    // 2. Fallback to local uploads directory ONLY if GitHub Tree API was not loaded
+    // (Prevents immutable Vercel build snapshots or stale local files from resurrecting deleted files)
+    if (!githubLoaded) {
+      try {
+        const localUploadsDir = path.join(process.cwd(), 'uploads');
+        if (fs.existsSync(localUploadsDir)) {
+          const actDirs = fs.readdirSync(localUploadsDir, { withFileTypes: true });
+          for (const actDir of actDirs) {
+            if (actDir.isDirectory()) {
+              const actPath = path.join(localUploadsDir, actDir.name);
+              const files = fs.readdirSync(actPath, { withFileTypes: true });
+              for (const file of files) {
+                if (file.isFile()) {
+                  const relPath = `uploads/${actDir.name}/${file.name}`.replace(/\\/g, '/');
+                  addFileObj(actDir.name, relPath, '');
+                }
               }
             }
           }
         }
+      } catch (err) {
+        console.warn('Local uploads scan warning:', err);
       }
-    } catch (err) {
-      console.warn('Local uploads scan warning:', err);
     }
 
     return NextResponse.json(
@@ -179,6 +184,7 @@ export async function DELETE(request: Request) {
       const encodedPath = encodeRepoPath(filePath);
       const url = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${encodedPath}`;
       let sha = initialSha;
+      let notFoundOnGithub = false;
 
       // Resolve sha from GitHub if missing
       if (!sha) {
@@ -193,28 +199,60 @@ export async function DELETE(request: Request) {
           if (infoRes.ok) {
             const infoData = await infoRes.json();
             sha = infoData?.sha || '';
+          } else if (infoRes.status === 404) {
+            notFoundOnGithub = true;
           }
         } catch {
           // ignore lookup failure
         }
       }
 
-      if (sha) {
-        const response = await fetch(url, {
-          method: 'DELETE',
-          headers: {
-            'Authorization': `Bearer ${GITHUB_TOKEN}`,
-            'Content-Type': 'application/json',
-            'User-Agent': 'PortfolioApp',
-          },
-          body: JSON.stringify({
-            message: `Delete file: ${filePath}`,
-            sha: sha,
-            branch: GITHUB_BRANCH,
-          }),
-        });
+      if (notFoundOnGithub) {
+        return NextResponse.json({ success: true, alreadyDeleted: true, localDeleted });
+      }
 
-        const data = await response.json();
+      if (sha) {
+        const attemptDelete = (targetSha: string) =>
+          fetch(url, {
+            method: 'DELETE',
+            headers: {
+              'Authorization': `Bearer ${GITHUB_TOKEN}`,
+              'Content-Type': 'application/json',
+              'User-Agent': 'PortfolioApp',
+            },
+            body: JSON.stringify({
+              message: `Delete file: ${filePath}`,
+              sha: targetSha,
+              branch: GITHUB_BRANCH,
+            }),
+          });
+
+        let response = await attemptDelete(sha);
+
+        // Retry once on 409 conflict with fresh sha
+        if (response.status === 409) {
+          const infoRes = await fetch(`${url}?ref=${GITHUB_BRANCH}`, {
+            headers: {
+              'Authorization': `Bearer ${GITHUB_TOKEN}`,
+              'User-Agent': 'PortfolioApp',
+            },
+            cache: 'no-store',
+          });
+          if (infoRes.ok) {
+            const infoData = await infoRes.json();
+            if (infoData?.sha) {
+              response = await attemptDelete(infoData.sha);
+            }
+          } else if (infoRes.status === 404) {
+            return NextResponse.json({ success: true, alreadyDeleted: true, localDeleted });
+          }
+        }
+
+        if (response.status === 404) {
+          return NextResponse.json({ success: true, alreadyDeleted: true, localDeleted });
+        }
+
+        const data = await response.json().catch(() => ({}));
 
         if (!response.ok) {
           console.error("GitHub API Error on delete:", data);
