@@ -497,7 +497,8 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
         { id: "u4_s13", nombre: "Semana 13 — Monitoreo de Rendimiento y Recursos de Servidor" },
         { id: "u4_s14", nombre: "Semana 14 — SQL Profiler y Detección de Cuellos de Botella" },
         { id: "u4_s15", nombre: "Semana 15 — Optimización de Índices y Planes de Ejecución" },
-        { id: "u4_s16", nombre: "Semana 16 — Entrega Final y Validación Integral del Portafolio" }
+        { id: "u4_s16", nombre: "Semana 16 — Entrega Final y Validación Integral del Portafolio" },
+        { id: "u4_s17", nombre: "Semana 17 — Trabajo Final" }
       ]
     }
   ];
@@ -785,7 +786,12 @@ export function Trabajos({ isAdmin = false }: { isAdmin?: boolean }) {
                 };
 
                 return (
-                  <div key={act.id} className="group relative bg-[#0f172a]/80 backdrop-blur-xl rounded-[2rem] border border-cyan-900/50 hover:border-cyan-400/60 transition-all duration-500 overflow-hidden shadow-xl hover:shadow-[0_10px_40px_rgba(34,211,238,0.2)] flex flex-col">
+                  <div
+                    key={act.id}
+                    className={`group relative bg-[#0f172a]/80 backdrop-blur-xl rounded-[2rem] border border-cyan-900/50 hover:border-cyan-400/60 transition-all duration-500 overflow-hidden shadow-xl hover:shadow-[0_10px_40px_rgba(34,211,238,0.2)] flex flex-col ${
+                      selectedUnitData.actividades.length % 2 === 1 && index === selectedUnitData.actividades.length - 1 ? 'lg:col-span-2' : ''
+                    }`}
+                  >
                     {/* Línea de brillo superior */}
                     <div className="absolute top-0 left-0 w-full h-[2px] bg-gradient-to-r from-transparent via-cyan-500/0 to-transparent group-hover:via-cyan-400/80 transition-all duration-700"></div>
                     

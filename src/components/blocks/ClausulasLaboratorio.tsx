@@ -217,7 +217,8 @@ const SEMANAS_CURSO: SemanaDef[] = [
   { id: "u4_s13", numero: 13, unidad: "UNIDAD IV", unidadNum: "U4", nombre: "Semana 13", temaPrincipal: "Monitoreo de Rendimiento y Recursos de Servidor" },
   { id: "u4_s14", numero: 14, unidad: "UNIDAD IV", unidadNum: "U4", nombre: "Semana 14", temaPrincipal: "SQL Profiler y Detección de Cuellos de Botella" },
   { id: "u4_s15", numero: 15, unidad: "UNIDAD IV", unidadNum: "U4", nombre: "Semana 15", temaPrincipal: "Optimización de Índices y Planes de Ejecución" },
-  { id: "u4_s16", numero: 16, unidad: "UNIDAD IV", unidadNum: "U4", nombre: "Semana 16", temaPrincipal: "Entrega Final y Validación Integral del Portafolio" }
+  { id: "u4_s16", numero: 16, unidad: "UNIDAD IV", unidadNum: "U4", nombre: "Semana 16", temaPrincipal: "Entrega Final y Validación Integral del Portafolio" },
+  { id: "u4_s17", numero: 17, unidad: "UNIDAD IV", unidadNum: "U4", nombre: "Semana 17", temaPrincipal: "Trabajo Final" }
 ];
 
 export function ClausulasLaboratorio({ setActiveTab }: { setActiveTab: (tab: string) => void }) {

@@ -46,7 +46,7 @@ export function Presentacion({ setActiveTab }: { setActiveTab: (tab: string) => 
     },
     {
       id: "laboratorios",
-      value: "16",
+      value: "17",
       label: "Semanas Lab",
       desc: "Evidencias y scripts auditados",
       icon: Cpu,
@@ -273,7 +273,7 @@ export function Presentacion({ setActiveTab }: { setActiveTab: (tab: string) => 
                 PROGRAMA DEL CURSO
               </div>
               <div className="text-sm font-bold text-white group-hover:text-blue-200 transition-colors">
-                Ver Unidades (S1 — S16) ↓
+                Ver Unidades (S1 — S17) ↓
               </div>
             </div>
           </button>
